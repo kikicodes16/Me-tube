@@ -1,38 +1,52 @@
-import { type User, type InsertUser } from "@shared/schema";
-import { randomUUID } from "crypto";
+import { videos, comments, type Video, type InsertVideo, type Comment, type InsertComment, users } from "@shared/schema";
+import { db } from "./db";
+import { eq, desc } from "drizzle-orm";
+import { authStorage, type IAuthStorage } from "./replit_integrations/auth/storage";
 
-// modify the interface with any CRUD methods
-// you might need
-
-export interface IStorage {
-  getUser(id: string): Promise<User | undefined>;
-  getUserByUsername(username: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
+export interface IStorage extends IAuthStorage {
+  getVideos(): Promise<(Video & { user: typeof users.$inferSelect })[]>;
+  getVideo(id: number): Promise<(Video & { user: typeof users.$inferSelect }) | undefined>;
+  createVideo(video: InsertVideo): Promise<Video>;
+  getComments(videoId: number): Promise<(Comment & { user: typeof users.$inferSelect })[]>;
+  createComment(comment: InsertComment): Promise<Comment>;
 }
 
-export class MemStorage implements IStorage {
-  private users: Map<string, User>;
+export class DatabaseStorage implements IStorage {
+  // Auth methods delegating to authStorage
+  getUser(id: string) { return authStorage.getUser(id); }
+  upsertUser(user: any) { return authStorage.upsertUser(user); }
 
-  constructor() {
-    this.users = new Map();
+  async getVideos() {
+    return db.query.videos.findMany({
+      orderBy: desc(videos.createdAt),
+      with: { user: true }
+    });
   }
 
-  async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(id);
+  async getVideo(id: number) {
+    return db.query.videos.findFirst({
+      where: eq(videos.id, id),
+      with: { user: true }
+    });
   }
 
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
-    );
+  async createVideo(video: InsertVideo) {
+    const [newVideo] = await db.insert(videos).values(video).returning();
+    return newVideo;
   }
 
-  async createUser(insertUser: InsertUser): Promise<User> {
-    const id = randomUUID();
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
-    return user;
+  async getComments(videoId: number) {
+    return db.query.comments.findMany({
+      where: eq(comments.videoId, videoId),
+      orderBy: desc(comments.createdAt),
+      with: { user: true }
+    });
+  }
+
+  async createComment(comment: InsertComment) {
+    const [newComment] = await db.insert(comments).values(comment).returning();
+    return newComment;
   }
 }
 
-export const storage = new MemStorage();
+export const storage = new DatabaseStorage();
